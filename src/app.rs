@@ -44,6 +44,8 @@ pub(crate) struct App {
     /// are suspended and the solid background shows (power saver).
     pub low_power: bool,
     pub keyboard: crate::input::keyboard::KeyboardHandler,
+    /// The indicator's scratch pixmap, kept between frames.
+    indicator_pixmap: Option<tiny_skia::Pixmap>,
     /// One playlist per physical output size, created lazily on the first
     /// frame for that size. Equal-sized outputs intentionally share it; this
     /// avoids duplicate simulation while preventing mixed-size reset thrash.
@@ -83,6 +85,7 @@ impl App {
             animation_enabled: !config.animation.modes.is_empty(),
             config,
             keyboard: crate::input::keyboard::KeyboardHandler::new(),
+            indicator_pixmap: None,
             playlists: std::collections::HashMap::new(),
             background_rgba,
             auth_verifier: None,
@@ -230,6 +233,7 @@ impl App {
         let indicator = if self.indicator_visible(now) {
             let ind = &self.config.indicator;
             let radius = ind.radius * scale as f64;
+            let mut pixmap = self.indicator_pixmap.take();
             let ctx = IndicatorCtx {
                 x: ind.x_position * width as f64,
                 y: ind.y_position * height as f64,
@@ -251,7 +255,16 @@ impl App {
                 color: ind.color.map(|c| (c.r, c.g, c.b)),
                 caps_lock: self.keyboard.caps_lock,
             };
-            crate::render::indicator::render_indicator(buf, width, height, &ctx, &style)?
+            let damage = crate::render::indicator::render_indicator(
+                buf,
+                width,
+                height,
+                &ctx,
+                &style,
+                &mut pixmap,
+            );
+            self.indicator_pixmap = pixmap;
+            damage?
         } else {
             None
         };

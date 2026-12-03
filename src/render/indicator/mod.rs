@@ -180,6 +180,7 @@ pub(crate) fn render_indicator(
     buf_h: i32,
     ctx: &IndicatorCtx,
     style: &IndicatorStyle,
+    scratch: &mut Option<Pixmap>,
 ) -> Result<Option<DamageRect>, String> {
     let radius_f = ctx.radius;
     let auth_state = ctx.auth_state;
@@ -219,7 +220,15 @@ pub(crate) fn render_indicator(
     }
     .ceil();
     let side = ((2.0 * half).ceil() as u32).max(1);
-    let mut pix = Pixmap::new(side, side).ok_or("Failed to allocate indicator pixmap")?;
+    // Reused across frames: at 1-4 MiB, a fresh pixmap per frame means the
+    // allocator maps, zero-faults and unmaps it every time.
+    let mut pix = match scratch.take() {
+        Some(mut pix) if pix.width() == side && pix.height() == side => {
+            pix.fill(tiny_skia::Color::TRANSPARENT);
+            pix
+        }
+        _ => Pixmap::new(side, side).ok_or("Failed to allocate indicator pixmap")?,
+    };
 
     let lctx = IndicatorCtx {
         x: half,
@@ -339,6 +348,7 @@ pub(crate) fn render_indicator(
             buf[di + 3] = (sa + buf[di + 3] as u32 * inv / 255) as u8; // A
         }
     }
+    *scratch = Some(pix);
     Ok(DamageRect::clipped(
         ox,
         oy,
@@ -352,6 +362,45 @@ pub(crate) fn render_indicator(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A pixmap kept from a frame in another state must not leak into the
+    /// next frame.
+    #[test]
+    fn reused_pixmap_renders_like_a_fresh_one() {
+        let (buf_w, buf_h) = (300_i32, 300_i32);
+        let seq: Vec<usize> = (0..12).collect();
+        let now = Instant::now();
+        let ctx = |auth_state| IndicatorCtx {
+            x: 150.0,
+            y: 150.0,
+            radius: 40.0,
+            thickness: 6.0,
+            num_segments: 12,
+            now,
+            auth_state,
+            keystrokes: &[],
+            verification_start: None,
+            auth_complete_time: None,
+            segment_sequence: &seq,
+            failed_attempts: 0,
+            message: None,
+        };
+        let style = IndicatorStyle {
+            mode: IndicatorMode::default(),
+            opacity: 1.0,
+            color: None,
+            caps_lock: false,
+        };
+        let render = |state, scratch: &mut Option<Pixmap>| {
+            let mut buf = vec![0u8; (buf_w * buf_h * 4) as usize];
+            render_indicator(&mut buf, buf_w, buf_h, &ctx(state), &style, scratch).unwrap();
+            buf
+        };
+        let mut scratch = None;
+        render(AuthState::Success, &mut scratch);
+        assert!(scratch.is_some());
+        assert!(render(AuthState::Idle, &mut scratch) == render(AuthState::Idle, &mut None));
+    }
 
     #[test]
     fn long_pam_message_does_not_balloon_the_pixmap() {
@@ -381,7 +430,7 @@ mod tests {
             color: None,
             caps_lock: false,
         };
-        let damage = render_indicator(&mut buf, buf_w, buf_h, &ctx, &style)
+        let damage = render_indicator(&mut buf, buf_w, buf_h, &ctx, &style, &mut None)
             .expect("render")
             .expect("damage");
         assert!(
