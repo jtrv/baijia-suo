@@ -20,9 +20,6 @@ libc = "0.2" # fork, pipe, mlock, prctl, setres*, …
 zeroize = "1.8"
 log = "0.4"
 
-# toml with only "parse": no encoder; serde derives deserialize the configuration schema.
-toml = { version = "1", default-features = false, features = ["std", "parse", "serde"] }
-serde = { version = "1", features = ["derive"] }
 [dev-dependencies]
 criterion = "0.8.2"
 tempfile = "3"

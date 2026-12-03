@@ -164,17 +164,15 @@ pub struct Config {
     pub ready_fd: Option<i32>,
 }
 
-/// Options read from the TOML config. `deny_unknown_fields` rejects any key
-/// (top-level or in `[indicator]`) the code doesn't handle, keeping the
-/// accepted surface small and auditable. Values are validated the same way as
-/// the matching CLI flag in [`Config::build`].
-#[derive(Debug, Default, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
+/// Options read from the TOML config. Unknown keys (top-level or in
+/// `[indicator]`) are rejected by name, keeping the accepted surface small and
+/// auditable. Values are validated the same way as the matching CLI flag in
+/// [`Config::build`].
+#[derive(Debug, Default)]
 struct FileConfig {
     color: Option<String>,
     /// A single mode (`animation = "spiral"`) or a list
     /// (`animation = ["spiral", "flame"]`).
-    #[serde(default, deserialize_with = "de_string_or_seq")]
     animation: Option<Vec<String>>,
     /// Seconds each mode plays before cycling (with multiple modes).
     cycle: Option<u64>,
@@ -183,41 +181,10 @@ struct FileConfig {
     /// Suspend animations below this battery percent; unset = never.
     low_battery_percent: Option<u32>,
     daemonize: Option<bool>,
-    #[serde(default)]
     indicator: IndicatorFile,
 }
 
-/// Deserialize the `animation` key as either a string or a list of strings.
-/// Only invoked when the key is present (missing → `None` via `default`).
-fn de_string_or_seq<'de, D>(deserializer: D) -> Result<Option<Vec<String>>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    struct V;
-    impl<'de> serde::de::Visitor<'de> for V {
-        type Value = Vec<String>;
-        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-            f.write_str("a mode name or a list of mode names")
-        }
-        fn visit_str<E>(self, s: &str) -> Result<Vec<String>, E> {
-            Ok(vec![s.to_string()])
-        }
-        fn visit_seq<A>(self, mut seq: A) -> Result<Vec<String>, A::Error>
-        where
-            A: serde::de::SeqAccess<'de>,
-        {
-            let mut out = Vec::new();
-            while let Some(s) = seq.next_element::<String>()? {
-                out.push(s);
-            }
-            Ok(out)
-        }
-    }
-    deserializer.deserialize_any(V).map(Some)
-}
-
-#[derive(Debug, Default, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Default)]
 struct IndicatorFile {
     mode: Option<String>,
     /// A TOML float, e.g. `opacity = 0.85`; range-checked in `build`.
@@ -225,9 +192,297 @@ struct IndicatorFile {
     color: Option<String>,
 }
 
+#[derive(Debug)]
+enum Value {
+    Str(String),
+    Int(i64),
+    Float(f64),
+    Bool(bool),
+    Array(Vec<Value>),
+}
+
+impl Value {
+    fn string(self, key: &str) -> Result<String, String> {
+        match self {
+            Value::Str(s) => Ok(s),
+            _ => Err(format!("`{key}` must be a string")),
+        }
+    }
+
+    fn int<T: TryFrom<i64>>(self, key: &str) -> Result<T, String> {
+        match self {
+            Value::Int(n) => T::try_from(n).map_err(|_| format!("`{key}` is out of range")),
+            _ => Err(format!("`{key}` must be an integer")),
+        }
+    }
+}
+
+fn set<T>(slot: &mut Option<T>, key: &str, value: T) -> Result<(), String> {
+    if slot.replace(value).is_some() {
+        return Err(format!("duplicate key `{key}`"));
+    }
+    Ok(())
+}
+
 impl FileConfig {
+    /// Parses the subset of TOML this schema can use: comments, the
+    /// `[indicator]` table, and `key = value` with basic or literal strings,
+    /// integers, floats, booleans and (multi-line) arrays. Anything else is
+    /// an error, which `from_args` turns into the degraded configuration.
     fn parse(text: &str) -> Result<Self, String> {
-        toml::from_str(text).map_err(|e| format!("invalid config: {e}"))
+        let mut parser = TomlParser { text, pos: 0 };
+        let mut file = FileConfig::default();
+        parser
+            .document(&mut file)
+            .map_err(|e| format!("invalid config: line {}: {e}", parser.line()))?;
+        Ok(file)
+    }
+
+    fn set(&mut self, in_indicator: bool, key: &str, value: Value) -> Result<(), String> {
+        match (in_indicator, key) {
+            (false, "color") => set(&mut self.color, key, value.string(key)?),
+            (false, "animation") => {
+                let modes = match value {
+                    Value::Str(s) => vec![s],
+                    Value::Array(items) => items
+                        .into_iter()
+                        .map(|item| item.string(key))
+                        .collect::<Result<_, _>>()?,
+                    _ => return Err(format!("`{key}` must be a mode name or a list of them")),
+                };
+                set(&mut self.animation, key, modes)
+            }
+            (false, "cycle") => set(&mut self.cycle, key, value.int(key)?),
+            (false, "max_fps") => set(&mut self.max_fps, key, value.int(key)?),
+            (false, "low_battery_percent") => {
+                set(&mut self.low_battery_percent, key, value.int(key)?)
+            }
+            (false, "daemonize") => match value {
+                Value::Bool(b) => set(&mut self.daemonize, key, b),
+                _ => Err(format!("`{key}` must be true or false")),
+            },
+            (true, "mode") => set(&mut self.indicator.mode, key, value.string(key)?),
+            (true, "color") => set(&mut self.indicator.color, key, value.string(key)?),
+            (true, "opacity") => {
+                let opacity = match value {
+                    Value::Float(f) => f,
+                    Value::Int(n) => n as f64,
+                    _ => return Err(format!("`{key}` must be a number")),
+                };
+                set(&mut self.indicator.opacity, key, opacity)
+            }
+            (false, _) => Err(format!("unknown key `{key}`")),
+            (true, _) => Err(format!("unknown key `{key}` in [indicator]")),
+        }
+    }
+}
+
+struct TomlParser<'a> {
+    text: &'a str,
+    pos: usize,
+}
+
+impl<'a> TomlParser<'a> {
+    fn line(&self) -> usize {
+        self.text[..self.pos].matches('\n').count() + 1
+    }
+
+    fn rest(&self) -> &'a str {
+        &self.text[self.pos..]
+    }
+
+    fn peek(&self) -> Option<char> {
+        self.rest().chars().next()
+    }
+
+    fn bump(&mut self) -> Option<char> {
+        let c = self.peek()?;
+        self.pos += c.len_utf8();
+        Some(c)
+    }
+
+    fn eat(&mut self, c: char) -> bool {
+        let found = self.peek() == Some(c);
+        if found {
+            self.pos += c.len_utf8();
+        }
+        found
+    }
+
+    /// Spaces and tabs, then an optional comment.
+    fn skip_inline(&mut self) {
+        while self.eat(' ') || self.eat('\t') {}
+        if self.peek() == Some('#') {
+            let end = self.rest().find('\n').unwrap_or(self.rest().len());
+            self.pos += end;
+        }
+    }
+
+    /// Blank lines, comments and line breaks.
+    fn skip_blank(&mut self) {
+        loop {
+            self.skip_inline();
+            if !(self.eat('\n') || self.rest().starts_with("\r\n") && self.eat('\r')) {
+                return;
+            }
+        }
+    }
+
+    fn end_of_line(&mut self) -> Result<(), String> {
+        self.skip_inline();
+        if self.peek().is_none() || self.eat('\n') || self.rest().starts_with("\r\n") {
+            Ok(())
+        } else {
+            Err("expected end of line".into())
+        }
+    }
+
+    fn key(&mut self) -> Result<&'a str, String> {
+        let len = self
+            .rest()
+            .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '-'))
+            .unwrap_or(self.rest().len());
+        if len == 0 {
+            return Err("expected a key".into());
+        }
+        let key = &self.rest()[..len];
+        self.pos += len;
+        Ok(key)
+    }
+
+    fn document(&mut self, file: &mut FileConfig) -> Result<(), String> {
+        let mut in_indicator = false;
+        loop {
+            self.skip_blank();
+            if self.peek().is_none() {
+                return Ok(());
+            }
+            if self.eat('[') {
+                self.skip_inline();
+                let table = self.key()?;
+                self.skip_inline();
+                if table != "indicator" || !self.eat(']') {
+                    return Err(format!("unknown table `{table}`"));
+                }
+                if in_indicator {
+                    return Err("duplicate table `indicator`".into());
+                }
+                in_indicator = true;
+            } else {
+                let key = self.key()?;
+                self.skip_inline();
+                if !self.eat('=') {
+                    return Err(format!("expected `=` after `{key}`"));
+                }
+                self.skip_inline();
+                let value = self.value()?;
+                file.set(in_indicator, key, value)?;
+            }
+            self.end_of_line()?;
+        }
+    }
+
+    fn value(&mut self) -> Result<Value, String> {
+        match self.peek() {
+            Some('"') if self.rest().starts_with("\"\"\"") => {
+                Err("multi-line strings are not supported".into())
+            }
+            Some('"') => self.basic_string().map(Value::Str),
+            Some('\'') if self.rest().starts_with("'''") => {
+                Err("multi-line strings are not supported".into())
+            }
+            Some('\'') => {
+                self.bump();
+                let end = self
+                    .rest()
+                    .find(['\'', '\n'])
+                    .ok_or("unterminated string")?;
+                if !self.rest()[end..].starts_with('\'') {
+                    return Err("unterminated string".into());
+                }
+                let s = self.rest()[..end].to_owned();
+                self.pos += end + 1;
+                Ok(Value::Str(s))
+            }
+            Some('[') => {
+                self.bump();
+                let mut items = Vec::new();
+                loop {
+                    self.skip_blank();
+                    if self.eat(']') {
+                        return Ok(Value::Array(items));
+                    }
+                    items.push(self.value()?);
+                    self.skip_blank();
+                    if !self.eat(',') {
+                        self.skip_blank();
+                        if self.eat(']') {
+                            return Ok(Value::Array(items));
+                        }
+                        return Err("expected `,` or `]` in array".into());
+                    }
+                }
+            }
+            _ => {
+                let len = self
+                    .rest()
+                    .find(|c: char| !(c.is_ascii_alphanumeric() || "+-._".contains(c)))
+                    .unwrap_or(self.rest().len());
+                let token = &self.text[self.pos..self.pos + len];
+                self.pos += len;
+                let digits = token.replace('_', "");
+                match token {
+                    "true" => Ok(Value::Bool(true)),
+                    "false" => Ok(Value::Bool(false)),
+                    _ if digits.contains(['.', 'e', 'E'])
+                        || matches!(digits.trim_start_matches(['+', '-']), "inf" | "nan") =>
+                    {
+                        digits
+                            .parse()
+                            .map(Value::Float)
+                            .map_err(|_| format!("invalid value `{token}`"))
+                    }
+                    _ => digits
+                        .parse()
+                        .map(Value::Int)
+                        .map_err(|_| format!("invalid value `{token}`")),
+                }
+            }
+        }
+    }
+
+    fn basic_string(&mut self) -> Result<String, String> {
+        self.bump();
+        let mut out = String::new();
+        loop {
+            match self.bump().ok_or("unterminated string")? {
+                '"' => return Ok(out),
+                '\\' => {
+                    let escaped = match self.bump().ok_or("unterminated string")? {
+                        'b' => '\u{8}',
+                        't' => '\t',
+                        'n' => '\n',
+                        'f' => '\u{c}',
+                        'r' => '\r',
+                        '"' => '"',
+                        '\\' => '\\',
+                        u @ ('u' | 'U') => {
+                            let len = if u == 'u' { 4 } else { 8 };
+                            let hex = self.rest().get(..len).ok_or("invalid escape")?;
+                            self.pos += len;
+                            u32::from_str_radix(hex, 16)
+                                .ok()
+                                .and_then(char::from_u32)
+                                .ok_or("invalid escape")?
+                        }
+                        _ => return Err("invalid escape".into()),
+                    };
+                    out.push(escaped);
+                }
+                '\n' => return Err("unterminated string".into()),
+                c => out.push(c),
+            }
+        }
     }
 }
 
@@ -546,6 +801,35 @@ mod tests {
         assert!(FileConfig::parse("daemonize = \"yes\"\n").is_err());
         assert!(FileConfig::parse("[indicator]\nopacity = \"high\"\n").is_err());
         assert!(FileConfig::parse("not valid toml =").is_err());
+        assert!(FileConfig::parse("cycle = -1\n").is_err());
+    }
+
+    #[test]
+    fn file_parse_toml_forms() {
+        let f = FileConfig::parse(
+            "color = '1a2b3c'  # trailing comment\r\n\
+             animation = [\n  \"spi\\u0072al\",  # first\n  'flame',\n]\n\
+             cycle = 1_000\n\
+             [ indicator ]\n\
+             opacity = 1\n",
+        )
+        .unwrap();
+        assert_eq!(f.color.as_deref(), Some("1a2b3c"));
+        assert_eq!(f.animation, Some(vec!["spiral".into(), "flame".into()]));
+        assert_eq!(f.cycle, Some(1000));
+        assert_eq!(f.indicator.opacity, Some(1.0));
+    }
+
+    #[test]
+    fn file_parse_rejects_what_toml_rejects() {
+        let dup = FileConfig::parse("\ncolor = \"a\"\ncolor = \"b\"\n").unwrap_err();
+        assert!(dup.contains("line 3") && dup.contains("duplicate"), "{dup}");
+        assert!(FileConfig::parse("[indicator]\n[indicator]\n").is_err());
+        assert!(FileConfig::parse("[other]\n").is_err());
+        assert!(FileConfig::parse("color = \"a\" daemonize = true\n").is_err());
+        assert!(FileConfig::parse("color = \"unterminated\n").is_err());
+        assert!(FileConfig::parse("animation = [\"a\" \"b\"]\n").is_err());
+        assert!(FileConfig::parse("indicator.mode = \"fade\"\n").is_err());
     }
 
     #[test]
