@@ -7,9 +7,12 @@
 [vars]
 nix = "nix develop --command"
 
+# Against the registry's nixpkgs, which on NixOS is the running system's: PAM
+# dlopens the system's modules, and they fail to load into a binary built on
+# an older glibc (the flake.lock pin). CI builds from the lock.
 [tasks.build]
-description = "Nix package build, binary at ./result/bin/baijia-suo (installs nothing)"
-run = "nix build .#baijia-suo"
+description = "Nix package build against the system nixpkgs, binary at ./result/bin/baijia-suo (installs nothing)"
+run = "nix build .#baijia-suo --override-input nixpkgs nixpkgs"
 
 [tasks.dev]
 description = "Incremental debug build for the edit loop (dependencies optimized)"
