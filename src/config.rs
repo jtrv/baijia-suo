@@ -227,7 +227,7 @@ struct IndicatorFile {
 
 impl FileConfig {
     fn parse(text: &str) -> Result<Self, String> {
-        basic_toml::from_str(text).map_err(|e| format!("invalid config: {e}"))
+        toml::from_str(text).map_err(|e| format!("invalid config: {e}"))
     }
 }
 
