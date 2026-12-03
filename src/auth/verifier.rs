@@ -178,6 +178,9 @@ impl ForkedVerifier {
                 self.pending = None;
                 self.deadline = None;
                 self.join_worker();
+                if matches!(result, Err(VerifierError::IoError(_))) {
+                    self.discard_helper();
+                }
                 Some(result)
             }
             Err(mpsc::TryRecvError::Empty) => None,
@@ -185,6 +188,7 @@ impl ForkedVerifier {
                 self.pending = None;
                 self.deadline = None;
                 self.join_worker();
+                self.discard_helper();
                 Some(Err(VerifierError::IoError(std::io::Error::other(
                     "verifier thread died",
                 ))))
@@ -288,6 +292,16 @@ impl ForkedVerifier {
             self.join_worker();
             self.close_parent_fds();
         }
+    }
+
+    /// After a pipe error the helper is dead or its framing is out of step,
+    /// so reusing it would fail every later attempt and lock the user out.
+    /// Dropping `pid` makes the next `start()` fork a fresh one.
+    fn discard_helper(&mut self) {
+        if let Some(pid) = self.pid.take() {
+            Self::reap_killed_child(pid);
+        }
+        self.close_parent_fds();
     }
 
     fn restart(&mut self) -> Result<(), VerifierError> {
@@ -732,6 +746,21 @@ mod tests {
             Some(Err(VerifierError::ForkFailed))
         ));
         FORCE_FORK_FAILURE.store(false, Ordering::Release);
+        assert!(verifier.verify_blocking(password(b"hunter2")).unwrap().0);
+    }
+
+    #[test]
+    fn dead_helper_is_replaced_on_next_attempt() {
+        let spec = VerifierSpec {
+            on_child_start: None,
+            verify: |_, password| (password == "hunter2", None),
+        };
+        let mut verifier = ForkedVerifier::spawn(spec, "tester".into()).unwrap();
+        unsafe { libc::kill(verifier.pid.unwrap(), libc::SIGKILL) };
+        assert!(matches!(
+            verifier.verify_blocking(password(b"hunter2")),
+            Err(VerifierError::IoError(_))
+        ));
         assert!(verifier.verify_blocking(password(b"hunter2")).unwrap().0);
     }
 
