@@ -154,7 +154,11 @@ impl AnimationPlayer {
         //   state is presentable, and when a frame overruns its budget the
         //   animation slows down smoothly instead of double-ticking, which
         //   reads as stop-and-go motion (seen on xrayswarm).
-        let max_ticks: u64 = if interpolates || delay_us < REFRESH_US { 10 } else { 1 };
+        let max_ticks: u64 = if interpolates || delay_us < REFRESH_US {
+            10
+        } else {
+            1
+        };
 
         // Catch-up ticks share a wall-clock budget: cheap ticks (discrete
         // plots 4096 points in microseconds) catch all the way up, while a
