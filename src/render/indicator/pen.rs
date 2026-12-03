@@ -89,11 +89,14 @@ fn text_width(size: f64, text: &str) -> f32 {
 /// e.g. a faillock notice breaks at its sentence boundary rather than mid-
 /// clause; within a sentence it falls back to greedy word wrap (a single word
 /// wider than `max_width` still gets its own line).
-pub(super) fn wrap(size: f64, max_width: f64, text: &str) -> Vec<String> {
+pub(super) fn wrap(size: f64, max_width: f64, text: &str, max_lines: usize) -> Vec<String> {
     let mut lines = Vec::new();
     for sentence in split_sentences(text) {
         let mut cur = String::new();
         for word in sentence.split_whitespace() {
+            if lines.len() >= max_lines {
+                return lines;
+            }
             let trial = if cur.is_empty() {
                 word.to_string()
             } else {
@@ -106,7 +109,7 @@ pub(super) fn wrap(size: f64, max_width: f64, text: &str) -> Vec<String> {
                 cur = word.to_string();
             }
         }
-        if !cur.is_empty() {
+        if !cur.is_empty() && lines.len() < max_lines {
             lines.push(cur);
         }
     }
@@ -434,6 +437,14 @@ mod tests {
     /// PAM messages arrive in the system locale. Liberation Sans has no CJK
     /// coverage, so those chars must fall back to a drawable .notdef rather
     /// than vanishing — a blank line reads as "no message".
+    #[test]
+    fn wrap_stops_at_max_lines() {
+        let msg = "Account locked. ".repeat(256);
+        let all = wrap(20.0, 200.0, &msg, usize::MAX);
+        assert!(all.len() > 3);
+        assert_eq!(wrap(20.0, 200.0, &msg, 3), all[..3]);
+    }
+
     #[test]
     fn uncovered_chars_fall_back_to_notdef() {
         assert!(lookup('あ').is_none());

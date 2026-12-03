@@ -197,11 +197,12 @@ pub(crate) fn render_indicator(
         below_lines.push(format!("{} failed attempt{plural}", ctx.failed_attempts));
     }
     if let Some(msg) = ctx.message {
-        below_lines.extend(pen::wrap(below_size, wrap_w, msg));
+        // A PAM message may be 4 KiB; unbounded wrapping would grow the
+        // pixmap to tens of megabytes, recomposited every frame for the
+        // message TTL, and wrapping all of it each frame is wasted work.
+        let room = MAX_BELOW_LINES - below_lines.len();
+        below_lines.extend(pen::wrap(below_size, wrap_w, msg, room));
     }
-    // A PAM message may be 4 KiB; unbounded wrapping would grow the pixmap
-    // to tens of megabytes, recomposited every frame for the message TTL.
-    below_lines.truncate(MAX_BELOW_LINES);
 
     // Bounding box: the ring's own pushes (pin-tumbler ~1.4r) / glows (~1.25r)
     // stay inside 1.5r. Keep the pixmap square and ring-centered — pointing
