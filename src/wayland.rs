@@ -456,7 +456,9 @@ impl WaylandState {
             let ms = if t <= now {
                 0
             } else {
-                t.duration_since(now).as_millis() as u64
+                // Round up: a truncated timeout wakes poll() early, and the
+                // sub-millisecond rest then spins on a zero timeout.
+                t.duration_since(now).as_nanos().div_ceil(1_000_000) as u64
             };
             min_ms = Some(min_ms.map_or(ms, |prev| prev.min(ms)));
         }
