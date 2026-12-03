@@ -17,7 +17,6 @@ build() {
 	cd "$pkgname-$pkgver"
 	export RUSTUP_TOOLCHAIN=stable
 	cargo build --release --locked
-	# build.rs emits target/completions/baijia-suo.fish during the build above.
 	scdoc <docs/baijia-suo.1.scd >baijia-suo.1
 }
 
@@ -25,11 +24,11 @@ package() {
 	cd "$pkgname-$pkgver"
 	install -Dm755 target/release/baijia-suo "$pkgdir/usr/bin/baijia-suo"
 	install -Dm644 baijia-suo.1 "$pkgdir/usr/share/man/man1/baijia-suo.1"
-	install -Dm644 target/completions/baijia-suo.bash \
+	install -Dm644 completions/baijia-suo.bash \
 		"$pkgdir/usr/share/bash-completion/completions/baijia-suo"
-	install -Dm644 target/completions/_baijia-suo \
+	install -Dm644 completions/_baijia-suo \
 		"$pkgdir/usr/share/zsh/site-functions/_baijia-suo"
-	install -Dm644 target/completions/baijia-suo.fish \
+	install -Dm644 completions/baijia-suo.fish \
 		"$pkgdir/usr/share/fish/vendor_completions.d/baijia-suo.fish"
 	install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 	# The binary embeds Liberation Sans; OFL-1.1 requires its license ship too.

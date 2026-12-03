@@ -32,7 +32,7 @@ jobs:
           cp target/release/baijia-suo baijia-suo.1 LICENSE README.md docs/config.example.toml "$dir"/
           # Binary embeds Liberation Sans; OFL-1.1 requires its license ship too.
           cp fonts/LICENSE "$dir"/LICENSE.font
-          cp -r target/completions "$dir"/
+          cp -r completions "$dir"/
           tar czf "${dir}.tar.gz" "$dir"
           sha256sum "${dir}.tar.gz" > "${dir}.tar.gz.sha256"
       - name: Attest release archive

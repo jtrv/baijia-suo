@@ -18,7 +18,6 @@ rustPlatform.buildRustPackage {
     fileset = lib.fileset.unions [
       ../Cargo.toml
       ../Cargo.lock
-      ../build.rs
       ../src
       ../completions
       ../benches/animations.rs
@@ -48,13 +47,12 @@ rustPlatform.buildRustPackage {
     scdoc <docs/baijia-suo.1.scd >baijia-suo.1
   '';
 
-  # build.rs emits target/completions/ during the cargo build.
   postInstall = ''
     installManPage baijia-suo.1
     installShellCompletion \
-      --bash target/completions/baijia-suo.bash \
-      --zsh target/completions/_baijia-suo \
-      --fish target/completions/baijia-suo.fish
+      --bash completions/baijia-suo.bash \
+      --zsh completions/_baijia-suo \
+      --fish completions/baijia-suo.fish
     # The binary embeds Liberation Sans; OFL-1.1 requires its license ship too.
     install -Dm644 fonts/LICENSE $out/share/licenses/baijia-suo/LICENSE.font
   '';
