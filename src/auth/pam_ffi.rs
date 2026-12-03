@@ -8,7 +8,6 @@ use std::ptr;
 use zeroize::Zeroize;
 
 #[link(name = "pam")]
-#[link(name = "pam_misc")]
 extern "C" {
     fn pam_start(
         service_name: *const libc::c_char,
