@@ -61,9 +61,8 @@ impl ForkedVerifier {
     /// Fork a child running `spec` for `username`.
     ///
     /// Refuses to run if the binary is setuid — fail closed rather than
-    /// authenticate with unexpected privilege. (Deployments that need
-    /// elevated access, e.g. to `/etc/shadow`, install the binary setgid
-    /// instead; that leaves `getuid`/`geteuid` unaffected.)
+    /// authenticate with unexpected privilege. (A setgid install is
+    /// tolerated: `cli::harden_process` drops the group at startup.)
     pub fn spawn(spec: VerifierSpec, username: String) -> Result<Self, VerifierError> {
         let uid = unsafe { libc::getuid() };
         let euid = unsafe { libc::geteuid() };

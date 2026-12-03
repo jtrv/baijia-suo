@@ -138,6 +138,15 @@ fn read_password() -> std::io::Result<SecureBuffer> {
 /// Process-wide hardening, done before anything touches a password.
 fn harden_process() {
     unsafe {
+        // Nothing needs an inherited setgid group (pam_unix reaches
+        // /etc/shadow through setuid unix_chkpwd), so drop it before reading
+        // user-controlled config. First, because changing the egid resets
+        // PR_SET_DUMPABLE.
+        let gid = libc::getgid();
+        if libc::getegid() != gid && libc::setresgid(gid, gid, gid) != 0 {
+            eprintln!("Error: failed to drop setgid privilege");
+            std::process::exit(1);
+        }
         // No core dumps and no non-root ptrace attach: a crash while a
         // password copy is live must not land in a coredump on disk.
         // Inherited by the forked auth child.
