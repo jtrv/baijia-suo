@@ -84,16 +84,18 @@ fn drop_privileges() {
         }
     }
 
-    // Verify we can't regain root.
-    let check_uid = unsafe { libc::getuid() };
-    if check_uid == 0 {
-        eprintln!("auth child: still root after privilege drop!");
+    let dropped = unsafe { libc::geteuid() == uid && libc::getegid() == gid };
+    if uid == 0 || !dropped {
+        eprintln!("auth child: still privileged after privilege drop!");
         unsafe { libc::_exit(1) };
     }
 
     // The kernel resets dumpable to fs.suid_dumpable when setresgid changes
     // the egid, so re-clear it or the plaintext password becomes ptrace-able.
-    unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) };
+    if unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) } != 0 {
+        eprintln!("auth child: PR_SET_DUMPABLE failed");
+        unsafe { libc::_exit(1) };
+    }
 }
 
 /// Authenticate against the dedicated PAM service if the admin installed
@@ -126,11 +128,18 @@ fn spec_for(kind: AuthBackendKind) -> VerifierSpec {
 /// Spawn a verifier for the given backend and username.
 ///
 /// Forks a child process immediately; fails closed if the fork or the
-/// setuid check fails.
+/// setuid check fails, or when run as root.
 pub fn create_verifier(
     kind: AuthBackendKind,
     username: &str,
 ) -> Result<ForkedVerifier, VerifierError> {
+    // The helper refuses to authenticate as root and exits at once, so
+    // locking would leave no way to unlock.
+    if unsafe { libc::getuid() } == 0 {
+        return Err(VerifierError::SetupRefused(
+            "refusing to run as root".into(),
+        ));
+    }
     ForkedVerifier::spawn(spec_for(kind), username.to_string())
 }
 
