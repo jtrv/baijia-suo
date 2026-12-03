@@ -20,11 +20,13 @@ if [ -z "${BENCH_FORCE:-}" ] && [ "$(awk -v l="$load" -v m="$max_load" 'BEGIN{pr
     exit 2
 fi
 
+# The flake's dev shell by default; `mise run cargo:bench` uses rustup's.
+cargo=${BENCH_CARGO:-nix develop --command cargo}
 if find "$criterion_dir" -path "*/$baseline/estimates.json" -print -quit 2>/dev/null | grep -q .; then
-    cargo +stable bench --bench animations -- --baseline "$baseline"
+    $cargo bench --bench animations -- --baseline "$baseline"
     estimates=change
 else
-    cargo +stable bench --bench animations -- --save-baseline "$baseline"
+    $cargo bench --bench animations -- --save-baseline "$baseline"
     estimates=$baseline
 fi
 

@@ -34,6 +34,7 @@
             packages = with pkgs; [
               rustfmt
               clippy
+              cargo-nextest
             ];
           };
         }

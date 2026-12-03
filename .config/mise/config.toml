@@ -1,33 +1,76 @@
 [tools]
 "cargo:cargo-nextest" = "latest"
 
+# Default tasks run in the flake's dev shell: on NixOS that is the only place
+# cargo can link libxkbcommon and PAM. The cargo:* twins run plain cargo, for
+# machines with those libraries installed system-wide.
+[vars]
+nix = "nix develop --command"
+
+[tasks.package]
+description = "Nix package build, binary at ./result/bin/baijia-suo (installs nothing)"
+run = "nix build .#baijia-suo"
+
 [tasks.build]
 description = "Debug build"
+run = "{{vars.nix}} cargo build"
+
+[tasks."cargo:build"]
+description = "Debug build, plain cargo"
 run = "cargo build"
 
 [tasks.release]
 description = "Release build"
+run = "{{vars.nix}} cargo build --release"
+
+[tasks."cargo:release"]
+description = "Release build, plain cargo"
 run = "cargo build --release"
 
 [tasks.check]
 description = "Type-check without building"
+run = "{{vars.nix}} cargo check"
+
+[tasks."cargo:check"]
+description = "Type-check without building, plain cargo"
 run = "cargo check"
 
 [tasks.test]
 description = "Run the test suite (all_modes_smoke is slow unoptimized)"
+run = "{{vars.nix}} cargo nextest run --release"
+
+[tasks."cargo:test"]
+description = "Run the test suite, plain cargo"
 run = "cargo nextest run --release"
 
 [tasks.lint]
 description = "Clippy, no writes"
+run = "{{vars.nix}} cargo clippy -- -D warnings"
+
+[tasks."cargo:lint"]
+description = "Clippy, no writes, plain cargo"
 run = "cargo clippy -- -D warnings"
 
 [tasks.format]
 description = "Format the codebase"
+run = "{{vars.nix}} cargo fmt"
+
+[tasks."cargo:format"]
+description = "Format the codebase, plain cargo"
 run = "cargo fmt"
 
 [tasks.gen-glyphs]
 description = "Generate the indicator glyph table"
+run = "{{vars.nix}} cargo run --release --manifest-path scripts/gen-glyphs/Cargo.toml"
+
+[tasks."cargo:gen-glyphs"]
+description = "Generate the indicator glyph table, plain cargo"
 run = "cargo run --release --manifest-path scripts/gen-glyphs/Cargo.toml"
+
+[tasks."cargo:bench"]
+description = "Benchmark gate vs the local baseline, rustup's stable cargo"
+env = { BENCH_CARGO = "cargo +stable" }
+run = "mise run bench"
 
 [tasks.clean]
 description = "Remove build output"
@@ -35,7 +78,7 @@ run = "cargo clean"
 
 [tasks.man]
 description = "Build the man page"
-run = "mkdir -p target && scdoc < docs/baijia-suo.1.scd > target/baijia-suo.1"
+run = "mkdir -p target && {{vars.nix}} scdoc < docs/baijia-suo.1.scd > target/baijia-suo.1"
 
 # Visual QA — thin named wrappers around the qa harness
 # (.config/mise/tasks/qa.sh), which explains the nested-niri setup these all

@@ -66,11 +66,11 @@ for tool in "${tools[@]}"; do
 done
 
 # Build the release binary if it is missing. It is NOT rebuilt when present —
-# rebuild yourself (cargo build --release) after code changes so the harness
+# rebuild yourself (mise run release) after code changes so the harness
 # tests what you just wrote.
 if [ ! -x "$bin" ]; then
     echo "[visual-test] building release binary..."
-    (cd "$repo" && cargo build --release)
+    (cd "$repo" && nix develop --command cargo build --release)
 fi
 
 cleanup_config() { rm -f "$config"; }
