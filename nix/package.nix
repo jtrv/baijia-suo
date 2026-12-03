@@ -11,7 +11,21 @@ rustPlatform.buildRustPackage {
   pname = "baijia-suo";
   version = "0.1.0";
 
-  src = lib.cleanSource ../.;
+  # Only what the build reads, so doc, CI and script edits don't rebuild it.
+  # Cargo refuses the manifest if the declared bench target is missing.
+  src = lib.fileset.toSource {
+    root = ../.;
+    fileset = lib.fileset.unions [
+      ../Cargo.toml
+      ../Cargo.lock
+      ../build.rs
+      ../src
+      ../completions
+      ../benches/animations.rs
+      ../docs/baijia-suo.1.scd
+      ../fonts/LICENSE
+    ];
+  };
 
   cargoLock.lockFile = ../Cargo.lock;
 
