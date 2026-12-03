@@ -840,14 +840,18 @@ impl Dispatch<WlKeyboard, ()> for WaylandState {
                 group,
                 ..
             } => {
+                let caps_lock = state.app.keyboard.caps_lock;
                 state.app.keyboard.update_modifiers(
                     mods_depressed,
                     mods_latched,
                     mods_locked,
                     group,
                 );
-                // Redraw so caps-lock colour takes effect immediately
-                state.draw();
+                // Caps lock is the only modifier drawn; Shift and Ctrl
+                // presses alone shouldn't cost a frame.
+                if state.app.keyboard.caps_lock != caps_lock {
+                    state.draw();
+                }
             }
             Event::RepeatInfo { rate, delay } => {
                 state.repeat_delay_ms = delay.max(0) as u32;
