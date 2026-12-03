@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::ops::{Range, RangeInclusive};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -6,24 +7,39 @@ pub struct Rng {
     state: [u64; 4],
 }
 
+thread_local! {
+    /// SplitMix64 state seeded once per thread from the OS. Every `rng()`
+    /// draws its xoshiro seed from it (the seeding xoshiro's authors
+    /// recommend), so animation ticks don't each pay a getrandom syscall.
+    static SEEDER: Cell<u64> = Cell::new(os_seed());
+}
+
 pub fn rng() -> Rng {
-    let mut seed = [0u64; 4];
-    let result =
-        unsafe { libc::getrandom(seed.as_mut_ptr().cast(), std::mem::size_of_val(&seed), 0) };
-    if result != std::mem::size_of_val(&seed) as isize {
-        let time = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |duration| duration.as_nanos() as u64);
-        let mut value =
-            time ^ u64::from(std::process::id()) ^ COUNTER.fetch_add(1, Ordering::Relaxed);
+    SEEDER.with(|seeder| {
+        let mut value = seeder.get();
+        let mut seed = [0u64; 4];
         for word in &mut seed {
             *word = splitmix64(&mut value);
         }
+        seeder.set(value);
+        if seed == [0; 4] {
+            seed[0] = 1;
+        }
+        Rng { state: seed }
+    })
+}
+
+fn os_seed() -> u64 {
+    let mut seed = 0u64;
+    let result =
+        unsafe { libc::getrandom((&raw mut seed).cast(), std::mem::size_of_val(&seed), 0) };
+    if result == std::mem::size_of_val(&seed) as isize {
+        return seed;
     }
-    if seed == [0; 4] {
-        seed[0] = 1;
-    }
-    Rng { state: seed }
+    let time = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |duration| duration.as_nanos() as u64);
+    time ^ u64::from(std::process::id()) ^ COUNTER.fetch_add(1, Ordering::Relaxed)
 }
 
 static COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -253,6 +269,14 @@ mod tests {
             buckets[value as usize] = true;
         }
         assert!(buckets.into_iter().all(|bucket| bucket));
+    }
+
+    #[test]
+    fn successive_generators_differ() {
+        assert_ne!(
+            rng().random_range(0..u64::MAX),
+            rng().random_range(0..u64::MAX)
+        );
     }
 
     #[test]
