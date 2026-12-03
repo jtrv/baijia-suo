@@ -318,6 +318,18 @@ impl App {
         Ok(())
     }
 
+    /// Re-fork the auth helper so the daemonized process owns it.
+    pub fn respawn_auth_after_daemon(&mut self) {
+        if let Some(verifier) = self.auth_verifier.as_mut() {
+            if let Err(e) = verifier.respawn_after_daemon() {
+                error!(
+                    "auth helper respawn failed, retrying on next attempt: {}",
+                    e
+                );
+            }
+        }
+    }
+
     /// Handle a key press.
     pub fn handle_key(&mut self, codepoint: u32) {
         if matches!(

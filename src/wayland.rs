@@ -904,6 +904,8 @@ impl Dispatch<ExtSessionLockV1, ()> for WaylandState {
                     // Wayland fd; stdio goes to /dev/null.
                     if unsafe { libc::daemon(0, 0) } != 0 {
                         log::warn!("daemonize failed: {}", std::io::Error::last_os_error());
+                    } else {
+                        state.app.respawn_auth_after_daemon();
                     }
                 }
             }

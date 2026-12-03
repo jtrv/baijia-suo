@@ -304,6 +304,17 @@ impl ForkedVerifier {
         self.close_parent_fds();
     }
 
+    /// After `daemon()` the helper is a child of the exited parent: `waitpid`
+    /// can't reap it here, and once init does, its pid can be reused, so a
+    /// later SIGKILL could hit an unrelated process. Forget it without a
+    /// signal (closing our pipe ends makes it exit on EOF) and fork a helper
+    /// this process owns.
+    pub fn respawn_after_daemon(&mut self) -> Result<(), VerifierError> {
+        self.pid = None;
+        self.close_parent_fds();
+        self.replace_helper()
+    }
+
     fn restart(&mut self) -> Result<(), VerifierError> {
         self.pending = None;
         self.deadline = None;
@@ -761,6 +772,20 @@ mod tests {
             verifier.verify_blocking(password(b"hunter2")),
             Err(VerifierError::IoError(_))
         ));
+        assert!(verifier.verify_blocking(password(b"hunter2")).unwrap().0);
+    }
+
+    #[test]
+    fn respawn_after_daemon_lets_old_helper_exit_and_owns_new_one() {
+        let spec = VerifierSpec {
+            on_child_start: None,
+            verify: |_, password| (password == "hunter2", None),
+        };
+        let mut verifier = ForkedVerifier::spawn(spec, "tester".into()).unwrap();
+        let old = verifier.pid.unwrap();
+        verifier.respawn_after_daemon().unwrap();
+        assert_ne!(verifier.pid, Some(old));
+        assert!(ForkedVerifier::wait_for_child(old, Duration::from_secs(1)));
         assert!(verifier.verify_blocking(password(b"hunter2")).unwrap().0);
     }
 
