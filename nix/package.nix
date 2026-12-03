@@ -24,6 +24,12 @@ rustPlatform.buildRustPackage {
     libxkbcommon
   ];
 
+  # CI runs the tests. Under panic = "abort", cargo test rebuilds every
+  # dependency with unwinding, which more than doubled the build.
+  doCheck = false;
+  # buildRustPackage only strips debug info; this drops the symbol tables too.
+  stripAllList = [ "bin" ];
+
   postBuild = ''
     scdoc <docs/baijia-suo.1.scd >baijia-suo.1
   '';
