@@ -323,16 +323,15 @@ pub(crate) fn render_indicator(
     let oy = (ctx.y - half).round() as i32;
     let src = pix.data();
     let sw = side as i32;
-    for sy in 0..side as i32 {
+    // Clip once to the part of the pixmap that lands inside the buffer.
+    let (sy_range, sx_range) = (
+        (-oy).max(0)..sw.min(buf_h - oy),
+        (-ox).max(0)..sw.min(buf_w - ox),
+    );
+    for sy in sy_range {
         let dy = oy + sy;
-        if dy < 0 || dy >= buf_h {
-            continue;
-        }
-        for sx in 0..sw {
+        for sx in sx_range.clone() {
             let dx = ox + sx;
-            if dx < 0 || dx >= buf_w {
-                continue;
-            }
             let si = ((sy * sw + sx) * 4) as usize;
             let sa = src[si + 3] as u32;
             if sa == 0 {
@@ -400,6 +399,40 @@ mod tests {
         render(AuthState::Success, &mut scratch);
         assert!(scratch.is_some());
         assert!(render(AuthState::Idle, &mut scratch) == render(AuthState::Idle, &mut None));
+    }
+
+    /// Partly off-screen at either corner: composites the visible part,
+    /// with no out-of-bounds write.
+    #[test]
+    fn indicator_clips_at_buffer_edges() {
+        let (buf_w, buf_h) = (200_i32, 100_i32);
+        let seq: Vec<usize> = (0..12).collect();
+        let style = IndicatorStyle {
+            mode: IndicatorMode::default(),
+            opacity: 1.0,
+            color: None,
+            caps_lock: false,
+        };
+        for (x, y, corner) in [(0.0, 0.0, 0), (200.0, 100.0, (buf_w * buf_h - 1) as usize)] {
+            let ctx = IndicatorCtx {
+                x,
+                y,
+                radius: 40.0,
+                thickness: 6.0,
+                num_segments: 12,
+                now: Instant::now(),
+                auth_state: AuthState::Idle,
+                keystrokes: &[],
+                verification_start: None,
+                auth_complete_time: None,
+                segment_sequence: &seq,
+                failed_attempts: 0,
+                message: None,
+            };
+            let mut buf = vec![0u8; (buf_w * buf_h * 4) as usize];
+            render_indicator(&mut buf, buf_w, buf_h, &ctx, &style, &mut None).unwrap();
+            assert_ne!(buf[corner * 4 + 3], 0, "corner at ({x}, {y}) not painted");
+        }
     }
 
     #[test]
