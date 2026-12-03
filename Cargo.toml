@@ -32,3 +32,8 @@ harness = false
 panic = "abort"
 lto = "thin"
 strip = true
+
+# Dependencies optimized: rendering through tiny-skia runs at a usable speed
+# in debug builds, while this crate stays unoptimized for the debugger.
+[profile.dev.package."*"]
+opt-level = 2

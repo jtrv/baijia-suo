@@ -7,16 +7,16 @@
 [vars]
 nix = "nix develop --command"
 
-[tasks.package]
+[tasks.build]
 description = "Nix package build, binary at ./result/bin/baijia-suo (installs nothing)"
 run = "nix build .#baijia-suo"
 
-[tasks.build]
-description = "Debug build"
+[tasks.dev]
+description = "Incremental debug build for the edit loop (dependencies optimized)"
 run = "{{vars.nix}} cargo build"
 
-[tasks."cargo:build"]
-description = "Debug build, plain cargo"
+[tasks."cargo:dev"]
+description = "Incremental debug build, plain cargo"
 run = "cargo build"
 
 [tasks.release]
