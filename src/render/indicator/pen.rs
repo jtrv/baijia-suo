@@ -9,7 +9,7 @@
 //! accumulates like cairo; `arc`/`move_to`/`line_to` build the current path;
 //! `fill`/`stroke` consume it (`stroke_preserve` keeps it).
 
-use super::glyphs::{lookup, Cmd, NOTDEF, UNITS_PER_EM};
+use super::glyphs::{lookup, notdef, Cmd, Outline, UNITS_PER_EM};
 use std::f64::consts::PI;
 use std::rc::Rc;
 use tiny_skia::{
@@ -80,7 +80,7 @@ fn glyph_scale(size: f64) -> f32 {
 /// Width in px of `text` rendered at cap height `size`.
 fn text_width(size: f64, text: &str) -> f32 {
     text.chars()
-        .map(|c| lookup(c).unwrap_or(&NOTDEF).advance as f32 * glyph_scale(size))
+        .map(|c| lookup(c).unwrap_or_else(notdef).advance as f32 * glyph_scale(size))
         .sum()
 }
 
@@ -142,9 +142,9 @@ struct GlyphPen<'a> {
 }
 
 impl GlyphPen<'_> {
-    fn replay(&mut self, outline: &[Cmd], scale: f32) {
+    fn replay(&mut self, outline: Outline, scale: f32) {
         for command in outline {
-            match *command {
+            match command {
                 Cmd::MoveTo(x, y) => self
                     .pb
                     .move_to(self.x + x as f32 * scale, self.baseline - y as f32 * scale),
@@ -246,14 +246,14 @@ impl<'a> Pen<'a> {
         };
         let mut x = x_left;
         for c in text.chars() {
-            let glyph = lookup(c).unwrap_or(&NOTDEF);
+            let glyph = lookup(c).unwrap_or_else(notdef);
             let mut pb = PathBuilder::new();
             GlyphPen {
                 pb: &mut pb,
                 x,
                 baseline,
             }
-            .replay(glyph.outline, scale);
+            .replay(glyph.outline(), scale);
             if let Some(path) = pb.finish() {
                 self.pix.fill_path(
                     &path,
@@ -437,7 +437,7 @@ mod tests {
     #[test]
     fn uncovered_chars_fall_back_to_notdef() {
         assert!(lookup('あ').is_none());
-        assert!(!NOTDEF.outline.is_empty());
+        assert!(notdef().outline().next().is_some());
         assert!(text_width(20.0, "あ") > 0.0);
     }
 

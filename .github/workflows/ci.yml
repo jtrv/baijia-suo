@@ -37,7 +37,7 @@ jobs:
           tmp=$(mktemp)
           trap 'rm -f "$tmp"' EXIT
           cargo run --manifest-path scripts/gen-glyphs/Cargo.toml --quiet -- "$tmp"
-          cmp -- "$tmp" src/render/indicator/glyphs.rs
+          cmp -- "$tmp" src/render/indicator/glyphs.bin
       - name: Check dependency policy for application and generator lockfiles
         run: |
           cargo deny check
