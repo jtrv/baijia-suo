@@ -33,7 +33,9 @@ impl SecureBuffer {
 
         let page_size = page_size();
         // Align to page size, round capacity up to page boundary
-        let aligned_capacity = (capacity + page_size - 1) & !(page_size - 1);
+        let aligned_capacity = capacity
+            .checked_next_multiple_of(page_size)
+            .ok_or(SecureBufferError::LayoutError)?;
         let layout = Layout::from_size_align(aligned_capacity, page_size)
             .map_err(|_| SecureBufferError::LayoutError)?;
 
@@ -57,7 +59,7 @@ impl SecureBuffer {
     /// Attempt to push bytes into the buffer. Returns an error if the buffer
     /// would overflow.
     pub fn try_push(&mut self, data: &[u8]) -> Result<(), SecureBufferError> {
-        if self.len + data.len() > self.logical_capacity {
+        if data.len() > self.logical_capacity - self.len {
             return Err(SecureBufferError::Overflow {
                 requested: data.len(),
                 available: self.logical_capacity.saturating_sub(self.len),
@@ -156,13 +158,9 @@ impl SecureBuffer {
     }
 
     fn wipe_range(&mut self, start: usize, len: usize) {
-        // Volatile writes prevent the compiler from eliding sensitive-data erasure.
-        unsafe {
-            let ptr = self.ptr.as_ptr().add(start);
-            for i in 0..len {
-                ptr::write_volatile(ptr.add(i), 0);
-            }
-        }
+        // zeroize's volatile writes plus fence keep the erasure from being
+        // elided or reordered past the free.
+        unsafe { std::slice::from_raw_parts_mut(self.ptr.as_ptr().add(start), len) }.zeroize();
     }
 }
 

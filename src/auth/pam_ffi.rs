@@ -173,22 +173,16 @@ unsafe extern "C" fn pam_conv_callback(
         match message.msg_style {
             1 => {
                 // PAM_PROMPT_ECHO_OFF — password prompt
-                if let Some(pw) = state.take_password() {
-                    // PAM takes ownership of the strdup'd copy and frees it.
-                    reply.resp = libc::strdup(pw.as_ptr());
-                    reply.resp_retcode = 0;
-                    wipe_cstring(pw);
-                } else {
-                    // Free already-filled replies before returning
-                    for j in 0..i {
-                        let r = &mut *replies.add(j);
-                        if !r.resp.is_null() {
-                            wipe_and_free_response(r.resp);
-                        }
-                    }
-                    libc::free(replies as *mut libc::c_void);
-                    return PAM_AUTH_ERR;
+                let Some(pw) = state.take_password() else {
+                    return abort_replies(replies, n);
+                };
+                // PAM takes ownership of the strdup'd copy and frees it.
+                reply.resp = libc::strdup(pw.as_ptr());
+                wipe_cstring(pw);
+                if reply.resp.is_null() {
+                    return abort_replies(replies, n);
                 }
+                reply.resp_retcode = 0;
             }
             2 => {
                 // PAM_PROMPT_ECHO_ON — username prompt (already set in pam_start)
@@ -204,21 +198,25 @@ unsafe extern "C" fn pam_conv_callback(
                 reply.resp = ptr::null_mut();
                 reply.resp_retcode = 0;
             }
-            _ => {
-                for j in 0..=i {
-                    let r = &mut *replies.add(j);
-                    if !r.resp.is_null() {
-                        wipe_and_free_response(r.resp);
-                    }
-                }
-                libc::free(replies as *mut libc::c_void);
-                return PAM_AUTH_ERR;
-            }
+            _ => return abort_replies(replies, n),
         }
     }
 
     *resp = replies;
     PAM_SUCCESS
+}
+
+/// Wipe and free every filled response and the `calloc`'d array (unfilled
+/// slots are still null), then fail the conversation.
+unsafe fn abort_replies(replies: *mut PamResponse, n: usize) -> libc::c_int {
+    for j in 0..n {
+        let r = &mut *replies.add(j);
+        if !r.resp.is_null() {
+            wipe_and_free_response(r.resp);
+        }
+    }
+    libc::free(replies as *mut libc::c_void);
+    PAM_AUTH_ERR
 }
 
 /// Authenticate `password` for `username` against the named PAM service.
@@ -257,23 +255,24 @@ pub(crate) fn run_pam_auth(
             &mut handle,
         );
 
-        let success = if ret == PAM_SUCCESS {
-            // Both phases must pass: pam_authenticate proves the password,
-            // pam_acct_mgmt enforces account validity (expiry, lock, access
-            // restrictions). Fail closed if either rejects.
-            if pam_authenticate(handle, 0) == PAM_SUCCESS && pam_acct_mgmt(handle, 0) == PAM_SUCCESS
-            {
-                // Best-effort credential refresh; never gate the unlock on it.
-                pam_setcred(handle, PAM_REFRESH_CRED);
-                true
-            } else {
-                false
-            }
-        } else {
-            false
-        };
+        if ret != PAM_SUCCESS {
+            return (false, None);
+        }
+        // Both phases must pass: pam_authenticate proves the password,
+        // pam_acct_mgmt enforces account validity (expiry, lock, access
+        // restrictions). Fail closed if either rejects.
+        let mut status = pam_authenticate(handle, 0);
+        if status == PAM_SUCCESS {
+            status = pam_acct_mgmt(handle, 0);
+        }
+        let success = status == PAM_SUCCESS;
+        if success {
+            // Best-effort credential refresh; never gate the unlock on it.
+            pam_setcred(handle, PAM_REFRESH_CRED);
+        }
 
-        pam_end(handle, 0);
+        // Modules' cleanup hooks see this status.
+        pam_end(handle, status);
 
         let message = if conv_state.messages.is_empty() {
             None

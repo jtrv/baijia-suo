@@ -75,6 +75,7 @@ impl ForkedVerifier {
         let (child_read_fd, parent_write_fd) = make_pipe()?;
         let (parent_read_fd, child_write_fd) = make_pipe()?;
 
+        let parent = unsafe { libc::getpid() };
         let pid = fork_child();
         match pid {
             0 => unsafe {
@@ -89,6 +90,13 @@ impl ForkedVerifier {
                 libc::mlockall(libc::MCL_CURRENT | libc::MCL_FUTURE);
                 if let Some(f) = spec.on_child_start {
                     f();
+                }
+                // After the privilege drop, which clears it: a PAM call hung
+                // past a parent crash would otherwise live on as an orphan.
+                if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL as libc::c_ulong) != 0
+                    || libc::getppid() != parent
+                {
+                    libc::_exit(1);
                 }
                 run_child_loop(
                     spec,
@@ -133,8 +141,8 @@ impl ForkedVerifier {
                 return;
             }
         }
-        let write_fd = unsafe { libc::dup(self.write_fd) };
-        let read_fd = unsafe { libc::dup(self.read_fd) };
+        let write_fd = unsafe { libc::fcntl(self.write_fd, libc::F_DUPFD_CLOEXEC, 0) };
+        let read_fd = unsafe { libc::fcntl(self.read_fd, libc::F_DUPFD_CLOEXEC, 0) };
         if write_fd < 0 || read_fd < 0 {
             if write_fd >= 0 {
                 unsafe { libc::close(write_fd) };
@@ -306,8 +314,8 @@ impl ForkedVerifier {
     /// After `daemon()` the helper is a child of the exited parent: `waitpid`
     /// can't reap it here, and once init does, its pid can be reused, so a
     /// later SIGKILL could hit an unrelated process. Forget it without a
-    /// signal (closing our pipe ends makes it exit on EOF) and fork a helper
-    /// this process owns.
+    /// signal (it dies with its parent, or on EOF once our pipe ends close)
+    /// and fork a helper this process owns.
     pub fn respawn_after_daemon(&mut self) -> Result<(), VerifierError> {
         self.pid = None;
         self.close_parent_fds();
