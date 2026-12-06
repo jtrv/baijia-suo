@@ -30,7 +30,9 @@ harness = false
 
 [profile.release]
 panic = "abort"
-lto = "thin"
+# Measured 2026-12-02: thin LTO ran the animation benches ~2% faster but made
+# Nix builds ~20% slower.
+lto = "off"
 strip = true
 
 # Dependencies optimized: rendering through tiny-skia runs at a usable speed
