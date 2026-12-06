@@ -30,8 +30,7 @@ impl Extractor {
             value >= i16::MIN as f32 && value <= i16::MAX as f32,
             "outline coordinate did not fit i16: {value}"
         );
-        let value = value.round() as i16;
-        value
+        value.round() as i16
     }
 }
 
@@ -108,7 +107,10 @@ fn main() {
         .unwrap_or_else(|| root.join("src/render/indicator/glyphs.bin"));
     let font_bytes = std::fs::read(root.join("fonts/LiberationSans-Regular.ttf")).unwrap();
     let font = FontRef::new(&font_bytes).unwrap();
-    let units_per_em = font.metrics(Size::unscaled(), LocationRef::default()).units_per_em * 2;
+    let units_per_em = font
+        .metrics(Size::unscaled(), LocationRef::default())
+        .units_per_em
+        * 2;
     let charmap = font.charmap();
     // pen.rs lays text out as a plain left-to-right advance per char, with no
     // shaping, bidi or mark composition. Emitting every codepoint the font
@@ -134,26 +136,54 @@ fn main() {
     let mut cubic_segments = 0;
     let mut glyphs = Vec::new();
     for (codepoint, glyph_id) in charmap.mappings() {
-        let Some(c) = char::from_u32(codepoint) else { continue };
+        let Some(c) = char::from_u32(codepoint) else {
+            continue;
+        };
         if !is_renderable(codepoint) {
             continue;
         }
         let advance = metrics.advance_width(glyph_id).unwrap() * 2.0;
-        assert_eq!(advance.fract(), 0.0, "advance was not half-integral: {advance}");
+        assert_eq!(
+            advance.fract(),
+            0.0,
+            "advance was not half-integral: {advance}"
+        );
         assert!(
             advance >= i16::MIN as f32 && advance <= i16::MAX as f32,
             "advance did not fit i16: {advance}"
         );
         let advance = advance.round() as i16;
-        let mut extractor = Extractor { commands: Vec::new(), largest_coordinate: 0, cubic_segments: 0 };
-        outlines.get(glyph_id).unwrap().draw(DrawSettings::unhinted(Size::unscaled(), LocationRef::default()), &mut extractor).unwrap();
+        let mut extractor = Extractor {
+            commands: Vec::new(),
+            largest_coordinate: 0,
+            cubic_segments: 0,
+        };
+        outlines
+            .get(glyph_id)
+            .unwrap()
+            .draw(
+                DrawSettings::unhinted(Size::unscaled(), LocationRef::default()),
+                &mut extractor,
+            )
+            .unwrap();
         largest_coordinate = largest_coordinate.max(extractor.largest_coordinate);
         cubic_segments += extractor.cubic_segments;
         glyphs.push((c, advance, extractor.commands));
     }
-    let mut notdef = Extractor { commands: Vec::new(), largest_coordinate: 0, cubic_segments: 0 };
+    let mut notdef = Extractor {
+        commands: Vec::new(),
+        largest_coordinate: 0,
+        cubic_segments: 0,
+    };
     let notdef_id = GlyphId::NOTDEF;
-    outlines.get(notdef_id).unwrap().draw(DrawSettings::unhinted(Size::unscaled(), LocationRef::default()), &mut notdef).unwrap();
+    outlines
+        .get(notdef_id)
+        .unwrap()
+        .draw(
+            DrawSettings::unhinted(Size::unscaled(), LocationRef::default()),
+            &mut notdef,
+        )
+        .unwrap();
     largest_coordinate = largest_coordinate.max(notdef.largest_coordinate);
     cubic_segments += notdef.cubic_segments;
     let notdef_advance = metrics.advance_width(notdef_id).unwrap() * 2.0;
@@ -161,7 +191,13 @@ fn main() {
     assert!(notdef_advance >= i16::MIN as f32 && notdef_advance <= i16::MAX as f32);
     let mut records = Vec::new();
     let mut ops = Vec::new();
-    push_record(&mut records, &mut ops, u32::MAX, notdef_advance.round() as i16, &notdef.commands);
+    push_record(
+        &mut records,
+        &mut ops,
+        u32::MAX,
+        notdef_advance.round() as i16,
+        &notdef.commands,
+    );
     for (c, advance, commands) in &glyphs {
         push_record(&mut records, &mut ops, *c as u32, *advance, commands);
     }
